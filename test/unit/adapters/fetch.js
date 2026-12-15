@@ -9,6 +9,7 @@ import {
   makeEchoStream
 } from '../../helpers/server.js';
 import axios from '../../../index.js';
+import {getFetch} from '../../../lib/adapters/fetch.js';
 import stream from "stream";
 import { AbortController } from "abortcontroller-polyfill/dist/cjs-ponyfill.js";
 import util from "util";
@@ -1179,5 +1180,48 @@ describe('supports fetch with nodejs', function () {
         await stopHTTPServer(server);
       }
     });
+  });
+});
+
+describe('fetch adapter env prototype pollution (GHSA-w7cm-vp9h-3qp4)', function () {
+  before(function () {
+    if (typeof fetch !== 'function') {
+      this.skip();
+    }
+  });
+
+  afterEach(function () {
+    delete Object.prototype.fetch;
+  });
+
+  it('should ignore a fetch inherited from Object.prototype by the env object', function () {
+    Object.prototype.fetch = 'not a function';
+
+    assert.strictEqual(typeof getFetch({env: {}}), 'function');
+  });
+
+  it('should ignore a fetch inherited from Object.prototype when config has no env', function () {
+    Object.prototype.fetch = 'not a function';
+
+    assert.strictEqual(typeof getFetch({}), 'function');
+  });
+
+  it('should still use an own env.fetch', async function () {
+    let called = false;
+    const customFetch = async (...args) => {
+      called = true;
+      return fetch(...args);
+    };
+
+    server = await startHTTPServer((req, res) => res.end('ok'));
+
+    try {
+      const {data} = await fetchAxios.get('/', {env: {fetch: customFetch}});
+      assert.strictEqual(data, 'ok');
+      assert.strictEqual(called, true);
+    } finally {
+      await stopHTTPServer(server);
+      server = null;
+    }
   });
 });
